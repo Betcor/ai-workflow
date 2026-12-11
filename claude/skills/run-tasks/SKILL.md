@@ -18,9 +18,11 @@ agy types, you verify. A task is done only on check output you ran yourself, nev
    agy-run implement "Implement task T<n> from .ai/specs/NNN-slug/tasks.md (read plan.md there and the task's Refs). Touch only the task's Files. Do not edit tasks.md, plan.md or spec.md. <CHECK>"
    ```
    `<CHECK>`: "Run: <check command>." if agy can run it (allowed in `.ai/agy-allow` or via `--allow` with an anchored rule excluding shell metacharacters, see `agy-delegate`); otherwise "Do not run builds or tests; they are run separately." — always the latter for Gradle (its `~/.gradle` is read-only in agy's sandbox).
+   Narrow the context: append "Read only: <task's Files + exact Refs, with line ranges>. Do not read other files." Token cost tracks what agy reads, not the task size (measured: narrow brief 59k vs 95–200k for open ones).
    agy-run picks the bucket with quota left by itself (before the run and on quota errors); no need to switch manually. Use `implement-c` (Sonnet) only for a task Gemini failed once or one marked hard. Failed/empty run: read the stderr it printed, fix the brief once or do the task yourself; don't loop.
 2. **[claude]**: implement it yourself.
 3. **Verify** (always you): `git status --short` + `git diff` (unstaged = this task only; includes new files via status). Read logic, skim tests, run the task's check. Revert out-of-scope unstaged edits.
+   Logic change (not pure tests/boilerplate)? Also run a narrow `agy-run review` on this task's diff (see `cross-review`): Gemini implement misses edge cases, and a narrow review costs ~10–15k.
 4. Small defects: fix yourself. Larger: one self-contained follow-up brief (task id, files, exact failure/diff excerpt: agy has no memory of the previous run). Fails again → do it yourself or mark `[!]` and tell the user.
 5. Accept: `git add -- <task's files>`, mark `[x]`, add a line under the task `→ <check> green; <note>`.
 6. Deviated from plan (signature, path, decision)? Update `plan.md` and the affected later tasks now, before the next agy run.
