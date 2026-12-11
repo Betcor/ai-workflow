@@ -27,6 +27,9 @@
 # left on its 5-hour or weekly limit and the fallback's bucket has more, the
 # fallback model is used up front. After a quota error it retries on the fallback.
 #
+# Models per role are overridable: AGY_MODEL_<ROLE>, AGY_FALLBACK_<ROLE> (env or
+# ~/.config/ai-workflow/models.env); a model's quota bucket is Gemini if it starts with gemini-.
+#
 # Project-level extra allow rules: one rule per line in <project>/.ai/agy-allow
 # Full responses + usage log: ${XDG_STATE_HOME:-~/.local/state}/ai-workflow/
 set -uo pipefail
@@ -103,6 +106,18 @@ case $ROLE in
   implement-c)   M=claude-sonnet-5-5-medium; FB=gemini-4-hydrogen-medium; MODE=auto; KIND=rw;;
   *) die "unknown role: $ROLE";;
 esac
+# Model overrides: env AGY_MODEL_<ROLE> / AGY_FALLBACK_<ROLE> (ROLE upper-case, '-' -> '_',
+# e.g. AGY_MODEL_IMPLEMENT, AGY_FALLBACK_CROSS_REVIEW), or the same lines in
+# ${XDG_CONFIG_HOME:-~/.config}/ai-workflow/models.env (env wins). See models.env.example.
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/ai-workflow/models.env
+RK=${ROLE//-/_}; RK=${RK^^}; [[ $RK == IMPLEMENT_G ]] && RK=IMPLEMENT
+conf_get() {  # VAR -> value from env, else from models.env (KEY=value lines only, never executed)
+  local v=${!1-}
+  [[ -z $v && -f $CONF ]] && v=$(sed -n "s/^[[:space:]]*$1=[\"']\{0,1\}\([^\"'[:space:]]*\).*/\1/p" "$CONF" | tail -1)
+  printf '%s' "$v"
+}
+V=$(conf_get "AGY_MODEL_$RK");    [[ -n $V ]] && M=$V
+V=$(conf_get "AGY_FALLBACK_$RK"); [[ -n $V ]] && FB=$V
 [[ -n $MODEL ]] && M=$MODEL
 
 ALLOW=("${READ_ALLOW[@]}" ${EXTRA_ALLOW[@]+"${EXTRA_ALLOW[@]}"})

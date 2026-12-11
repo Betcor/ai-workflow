@@ -1,13 +1,29 @@
 # ai-workflow
 
-Personal AI development workflow: **Claude Code** (main model, decisions) + **Antigravity CLI `agy`** (helper on the Google AI Pro quota).
+**English** · [Українська](README.uk.md)
+
+AI development workflow: **Claude Code** (main model, decisions) + **Antigravity CLI `agy`** (helper on the Google AI Pro quota).
+
+## Requirements
+- **Claude Code** (`claude`), designed around a Claude Pro/Max plan: the status line and hooks track its 5h/7d limits.
+- **Antigravity CLI** (`agy`) logged in to a Google account with an AI Pro quota. Without it only the status line, hooks, `spec` and `handoff` are useful; delegation, reviews and most of the savings need `agy`.
+- `bash`, `jq`, `git`; `~/.local/bin` in `PATH`. Linux and macOS; on Windows use WSL.
+- Model slugs in `bin/agy-run` match the models available to the author's plan at the time of writing. If `agy models` shows different ones, override them (see [Models](#models)).
 
 ## Install (any machine)
 ```bash
 git clone <this repo> ~/ai-workflow && ~/ai-workflow/install.sh
 agy login            # once per machine
 ```
-Requires `agy`, `jq`, `git`, `claude`. `install.sh` links `bin/*` and skills, and merges the status line + hooks into `~/.claude/settings.json` (backup made each run).
+
+### What `install.sh` changes
+It is idempotent and only touches your home directory:
+- symlinks `bin/*` into `~/.local/bin/` and each skill into `~/.claude/skills/<name>`. An existing file or directory with the same name is moved to `<name>.bak-<timestamp>`, never deleted;
+- `~/.claude/settings.json`: copies it to `settings.json.bak-<timestamp>`, then adds two hooks (`UserPromptSubmit` → `ctx-guard.sh`, `SessionStart` → `handoff-restore.sh`) and sets the status line, **unless you already have your own status line** (left unchanged). Your other settings and hooks are kept.
+
+These skills, hooks and the status line then apply to **every** Claude Code session on the machine. To uninstall: remove the symlinks and the two hook entries (or restore the `.bak` file).
+
+Safety notes: `implement` roles let agy write to the repository it runs in (agy `auto` mode plus a denylist; it never commits or pushes). Run them on a clean or committed tree and review the diff. Keep `.ai/agy-allow` narrow. Nothing here stores credentials; agy and Claude Code keep their own logins.
 
 ## Division of labor
 | Role (`agy-run <role>`) | Model | Writes? | Used for |
@@ -21,6 +37,9 @@ Requires `agy`, `jq`, `git`, `claude`. `install.sh` links `bin/*` and skills, an
 | `implement` | gemini-4-hydrogen-medium | yes | mechanical implementation from a brief (default; `implement-g` is an alias) |
 | `implement-c` | claude-sonnet-5-5-medium | yes | same, for hard/subtle tasks; uses the scarcer Claude-and-GPT quota |
 
+### Models
+Each role's primary and fallback model can be overridden without editing the script: `AGY_MODEL_<ROLE>` and `AGY_FALLBACK_<ROLE>` (role upper-case, `-` → `_`, e.g. `AGY_MODEL_IMPLEMENT`, `AGY_FALLBACK_CROSS_REVIEW`) as environment variables or as `KEY=value` lines in `~/.config/ai-workflow/models.env` (start from `models.env.example`; the file is parsed, not executed; env wins). `--model` overrides both for one call. A slug starting with `gemini-` counts against the Gemini quota bucket, anything else against "Claude and GPT models".
+
 Quota routing: before each run agy-run checks `agy usage`; if the role's bucket has under `AGY_MIN_QUOTA`% (default 25) left on its 5-hour or weekly limit and the other bucket (Gemini ↔ Claude-and-GPT) has more, it uses the fallback model up front. A quota error mid-run still retries on the other bucket. `--model` or `--no-fallback` disable this.
 Read-only roles run with `--mode plan`; they read files with agy's built-in tools and may run only single plain read-only git commands (no chaining/redirects). Write roles run in agy `auto` mode plus a best-effort denylist (destructive git, rm, sudo, network). agy never commits or pushes.
 
@@ -29,7 +48,7 @@ Claude Code skills: `agy-delegate`, `cross-review`, `security-audit`, `handoff`,
 ## Spec-driven features
 A lean take on [superpowers](https://github.com/obra/superpowers) brainstorm/plan/execute and [spec-kit](https://github.com/github/spec-kit) artifacts, without their per-session overhead (superpowers injects ~1.3k tokens on every start/clear; spec-kit's command suite is ~18k tokens plus Python/uv):
 - **`spec`** — Claude clarifies (batched questions, agy `explore` for code research), writes `.ai/specs/NNN-slug/{spec,plan,tasks}.md`, gets an agy `cross-review`, asks for approval. Each task carries Files / Refs / Do / Done-when and is tagged `[agy]` (mechanical) or `[claude]` (judgment).
-- **`run-tasks`** — `[agy]` tasks go to `agy-run implement`, Claude verifies each one (diff + check it runs itself), stages it (`git add`) so the next task's diff is isolated, keeps plan/tasks in sync on deviations, then runs the full check and an agy review of `git diff --cached`. State is in `tasks.md` checkboxes, so `/handoff` + `/clear` works between tasks.
+- **`run-tasks`** — `[agy]` tasks go to `agy-run implement` with a narrow brief (explicit list of files to read); Claude verifies each one (diff + check it runs itself), runs a narrow review of the task's diff for logic changes, stages it (`git add`) so the next task's diff is isolated, keeps plan/tasks in sync on deviations, then runs the full check. State is in `tasks.md` checkboxes, so `/handoff` + `/clear` works between tasks.
 - Verification discipline (done only on a green check) lives in the project's `AGENTS.md` §5, so it costs nothing extra.
 
 ## Context hygiene (cheap /clear)
