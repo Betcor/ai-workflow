@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# agy-run — call Antigravity CLI (agy) as a helper for Claude Code.
+# Role -> model/mode/permissions, capped output, usage log.
+#
+# Usage: agy-run <role> [options] [prompt]     (prompt from stdin if omitted or "-")
+#
+# Roles (read-only unless noted):
+#   explore        gemini-4-hydrogen-medium   codebase/doc research, summaries
+#   explore-deep   gemini-4-neon-medium       hard research questions
+#   review         gemini-4-neon-medium       review a diff
+#   cross-review   gemini-4-neon-high         second opinion on plan/spec/design
+#   security       gemini-4-neon-high         security review of a diff
+#   security-full  gemini-4-neon-xhigh        full-repo security audit
+#   implement      claude-sonnet-5-5-medium   WRITES: implement a written task brief
+#   implement-g    gemini-4-hydrogen-high     WRITES: same, on Gemini quota
+#
+# Options:
+#   -C, --dir DIR        run in DIR (default: cwd)
+#   -m, --model SLUG     override model (see `agy models`)
+#   --allow RULE         extra permission rule, repeatable, e.g. 'command(regex:^./gradlew test.*)'
+#   --max-chars N        cap printed response (default 6000; full text always saved)
+#   --timeout DUR        print timeout (default 15m)
+#   --no-fallback        don't retry on another quota bucket when quota is exhausted
+#
+# Project-level extra allow rules: one rule per line in <project>/.ai/agy-allow
+# Full responses + usage log: ${XDG_STATE_HOME:-~/.local/state}/ai-workflow/
+set -uo pipefail
+
+die() { echo "agy-run: $*" >&2; exit 2; }
+command -v agy >/dev/null || die "agy not found"
+command -v jq  >/dev/null || die "jq not found"
+
+[[ $# -ge 1 ]] || { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+ROLE=$1; shift
+
+DIR=$PWD MODEL="" MAXC=6000 TIMEOUT=15m FALLBACK=1 PROMPT="" EXTRA_ALLOW=()
+need() { [[ $# -ge 2 ]] || die "option $1 needs a value"; }
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -C|--dir)      need "$@"; DIR=$2; shift 2;;
+    -m|--model)    need "$@"; MODEL=$2; shift 2;;
+    --allow)       need "$@"; EXTRA_ALLOW+=("$2"); shift 2;;
+    --max-chars)   need "$@"; MAXC=$2; shift 2;;
+    --timeout)     need "$@"; TIMEOUT=$2; shift 2;;
+    --no-fallback) FALLBACK=0; shift;;
+    --)            shift; PROMPT=${PROMPT:+$PROMPT }$*; break;;
+    -)             shift;;
+    -?*)           die "unknown option: $1 (use -- before a prompt starting with '-')";;
+    *)             PROMPT=${PROMPT:+$PROMPT }$1; shift;;
+  esac
+done
+[[ $MAXC =~ ^[0-9]+$ ]] || die "--max-chars must be a number"
+cd "$DIR" || die "no such dir: $DIR"
+if [[ -z $PROMPT ]]; then
+  [[ -t 0 ]] && die "no prompt given (pass it as an argument or via stdin)"
+  PROMPT=$(cat)
+fi
+[[ -n $PROMPT ]] || die "empty prompt"
+
+# Permission rules are matched against the raw shell string. Read-only roles get
+# only side-effect-free git subcommands, with shell metacharacters excluded so
+# nothing can be chained on; file reading/searching uses agy's built-in tools.
+SAFE_ARGS='[^;&|<>$`\\\n(){}]*'
+READ_ALLOW=(
+  "command(regex:^git (diff|log|show|status|blame|ls-files|rev-parse)( $SAFE_ARGS)?$)"
+)
+# Best-effort denylist (agy's own auto-mode safety is the main guard for write roles).
+DENY=(
+  'command(regex:^git (commit|push|reset|rebase|checkout|switch|clean|stash|merge|tag|restore|config|apply|am)( .*)?$)'
+  'command(regex:(^| )(rm|sudo|curl|wget|ssh|scp|rsync|nc|socat)( |$))'
+  'command(regex:(--output|--ext-diff|--textconv|--open-files-in-pager| -O))'
+)
+
+RO_PREAMBLE="READ-ONLY TASK for a senior engineer (Claude) who will act on your answer.
+Do NOT create plans, artifacts or files and do not ask for approval: answer directly in your reply.
+Be dense and concrete: cite plain path:line (relative, no markdown links), no filler, no restating the task. Use English.
+If something is uncertain, say so explicitly instead of guessing.
+Tools: read and search files ONLY with your built-in file/search tools. The only shell commands
+permitted are single plain git commands: git diff|log|show|status|blame|ls-files|rev-parse
+(no pipes, redirects, ';' or '&&', no --output). Any other shell command is denied and aborts your run."
+
+case $ROLE in
+  explore)       M=gemini-4-hydrogen-medium; FB=claude-sonnet-5-5-low;    MODE=plan; KIND=ro
+                 HINT="Answer the question about this codebase. Keep it under ~400 words unless asked otherwise.";;
+  explore-deep)  M=gemini-4-neon-medium;     FB=claude-sonnet-5-5-medium; MODE=plan; KIND=ro
+                 HINT="Investigate thoroughly; keep the answer under ~700 words.";;
+  review)        M=gemini-4-neon-medium;     FB=claude-sonnet-5-5-medium; MODE=plan; KIND=ro
+                 HINT="Code review. List findings ordered by severity: [severity] path:line — problem — suggested fix. Only real issues (bugs, regressions, missing edge cases, broken contracts); skip style nits. If nothing significant, say 'No significant issues'.";;
+  cross-review)  M=gemini-4-neon-high;       FB=claude-opus-5-5-medium;   MODE=plan; KIND=ro
+                 HINT="Give an independent critical second opinion. Find flaws, missing requirements, risky assumptions, simpler alternatives. Order by impact. Max ~10 points.";;
+  security)      M=gemini-4-neon-high;       FB=claude-opus-5-5-medium;   MODE=plan; KIND=ro
+                 HINT="Security review. Report: [CRITICAL|HIGH|MEDIUM|LOW] path:line — vulnerability — exploit scenario — fix. Cover injection, authz/authn, secrets in code, unsafe deserialization, path traversal, dependency risks, unsafe file/process handling. No speculative noise; if clean, say so.";;
+  security-full) M=gemini-4-neon-xhigh;      FB=claude-opus-5-5-high;     MODE=plan; KIND=ro
+                 HINT="Full security audit of this repository (code, build files, dependencies, CI config). Report: [CRITICAL|HIGH|MEDIUM|LOW] path:line — vulnerability — exploit scenario — fix, then a 3-line overall assessment.";;
+  implement)     M=claude-sonnet-5-5-medium; FB=gemini-4-hydrogen-high;   MODE=auto; KIND=rw;;
+  implement-g)   M=gemini-4-hydrogen-high;   FB=claude-sonnet-5-5-medium; MODE=auto; KIND=rw;;
+  *) die "unknown role: $ROLE";;
+esac
+[[ -n $MODEL ]] && M=$MODEL
+
+ALLOW=("${READ_ALLOW[@]}" ${EXTRA_ALLOW[@]+"${EXTRA_ALLOW[@]}"})
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")
+# Project rules (build/test commands) apply only to write roles: a repo under
+# review must not be able to widen a read-only agent's permissions.
+if [[ $KIND == rw && -f $ROOT/.ai/agy-allow ]]; then
+  while IFS= read -r l || [[ -n $l ]]; do
+    l=${l%$'\r'}; l=${l#"${l%%[![:space:]]*}"}
+    [[ -n $l && $l != \#* ]] && ALLOW+=("$l")
+  done < "$ROOT/.ai/agy-allow"
+fi
+SETTINGS=$(jq -cn --args '{permissions:{allow:$ARGS.positional[0:'"${#ALLOW[@]}"'], deny:$ARGS.positional['"${#ALLOW[@]}"':]}}' "${ALLOW[@]}" "${DENY[@]}")
+
+if [[ $KIND == ro ]]; then
+  FULL_PROMPT="$RO_PREAMBLE
+$HINT
+
+TASK:
+$PROMPT"
+else
+  FULL_PROMPT="IMPLEMENTATION TASK delegated by a senior engineer (Claude) who will review your diff.
+Do exactly what the task says; do not touch unrelated files; follow existing code style.
+In your reply cite plain relative paths, no markdown links.
+Do NOT commit, push, switch branches or delete files unless the task says so. Do not ask for approval.
+Run the project's tests/build if allowed. End your reply with:
+FILES CHANGED: <list>
+CHECKS RUN: <commands and results>
+OPEN ISSUES: <anything unfinished or doubtful, or 'none'>
+
+TASK:
+$PROMPT"
+fi
+
+umask 077
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/ai-workflow
+mkdir -p "$STATE/runs"
+TS=$(date +%Y%m%d-%H%M%S)
+BASE="$STATE/runs/$TS-$$-$ROLE"
+
+run() {  # $1 = model, $2 = stderr file
+  agy -p "$FULL_PROMPT" --model "$1" --mode "$MODE" --settings "$SETTINGS" \
+      --output-format json --print-timeout "$TIMEOUT" 2>"$2"
+}
+field() { jq -er "$1" <<<"$OUT" 2>/dev/null | head -c 100000; }
+
+OUT=$(run "$M" "$BASE.err"); RC=$?
+jq -e 'type=="object"' <<<"$OUT" >/dev/null 2>&1 || OUT='{"status":"ERROR","error":"agy produced no valid JSON"}'
+STATUS=$(field '.status' || echo ERROR)
+if [[ $STATUS != SUCCESS && $FALLBACK == 1 && $FB != "$M" ]] &&
+   grep -qiE 'quota|exhaust|rate.?limit|429' <<<"$(field '.error // ""')$(cat "$BASE.err")"; then
+  echo "agy-run: quota issue on $M, retrying with $FB" >&2
+  M=$FB; OUT=$(run "$M" "$BASE.retry.err"); RC=$?
+  jq -e 'type=="object"' <<<"$OUT" >/dev/null 2>&1 || OUT='{"status":"ERROR","error":"agy produced no valid JSON"}'
+  STATUS=$(field '.status' || echo ERROR)
+fi
+
+RESP=$(field '.response // ""' || true)
+TOK=$(field '.usage.total_tokens // 0 | floor' || echo 0)
+SECS=$(field '.duration_seconds // 0 | floor' || echo 0)
+CONV=$(field '.conversation_id // ""' || true)
+[[ $TOK =~ ^[0-9]+$ ]] || TOK=0; [[ $SECS =~ ^[0-9]+$ ]] || SECS=0
+FILE="$BASE.md"
+[[ -n $RESP ]] && printf '%s\n' "$RESP" > "$FILE"
+
+jq -cn --arg ts "$TS" --arg role "$ROLE" --arg model "$M" --arg status "$STATUS" \
+  --arg dir "$ROOT" --argjson tok "$TOK" --argjson secs "$SECS" --arg conv "$CONV" \
+  '{ts:$ts,role:$role,model:$model,status:$status,dir:$dir,tokens:$tok,secs:$secs,conv:$conv}' \
+  >> "$STATE/usage.jsonl"
+
+if [[ $STATUS != SUCCESS ]]; then
+  echo "agy-run: FAILED (status=$STATUS, rc=$RC, model=$M)" >&2
+  field '.error // empty' >&2
+  tail -5 "$BASE"*.err >&2 2>/dev/null
+  exit 1
+fi
+if [[ -z ${RESP//[[:space:]]/} ]]; then
+  echo "agy-run: empty response (likely a denied tool). stderr:" >&2
+  tail -5 "$BASE.err" >&2
+  exit 1
+fi
+
+if (( ${#RESP} > MAXC )); then
+  printf '%s\n…[truncated %d of %d chars; full: %s]\n' "${RESP:0:MAXC}" $(( ${#RESP} - MAXC )) ${#RESP} "$FILE"
+else
+  printf '%s\n' "$RESP"
+fi
+echo "[agy-run role=$ROLE model=$M tokens=$TOK time=${SECS}s full=$FILE]"

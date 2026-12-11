@@ -1,0 +1,34 @@
+# ai-workflow
+
+Personal AI development workflow: **Claude Code** (main model, decisions) + **Antigravity CLI `agy`** (helper on the Google AI Pro quota).
+
+## Install (any machine)
+```bash
+git clone <this repo> ~/ai-workflow && ~/ai-workflow/install.sh
+agy login            # once per machine
+```
+Requires `agy`, `jq`, `git`, `claude`.
+
+## Division of labor
+| Role (`agy-run <role>`) | Model | Writes? | Used for |
+|---|---|---|---|
+| `explore` | gemini-4-hydrogen-medium | no | codebase/library research |
+| `explore-deep` | gemini-4-neon-medium | no | hard research |
+| `review` | gemini-4-neon-medium | no | diff review |
+| `cross-review` | gemini-4-neon-high | no | second opinion on plans/specs/design |
+| `security` | gemini-4-neon-high | no | security review of a diff |
+| `security-full` | gemini-4-neon-xhigh | no | full-repo audit |
+| `implement` | claude-sonnet-5-5-medium | yes | mechanical implementation from a brief |
+| `implement-g` | gemini-4-hydrogen-high | yes | same, Gemini quota |
+
+On quota exhaustion each role falls back to the other Google quota bucket (Gemini ↔ Claude-and-GPT).
+Read-only roles run with `--mode plan`; they read files with agy's built-in tools and may run only single plain read-only git commands (no chaining/redirects). Write roles run in agy `auto` mode plus a best-effort denylist (destructive git, rm, sudo, network). agy never commits or pushes.
+
+Claude Code skills: `agy-delegate`, `cross-review`, `security-audit` (in `claude/skills/`).
+
+## Per project
+- `.ai/agy-allow` — extra agy permission rules for the **write roles only** (never loaded for read-only roles), one per line, e.g. `command(regex:^./gradlew (test|check|build)( [^;&|<>$]*)?$)`
+- `.ai/tasks/`, `.ai/plans/`, `.ai/reports/` — handoff files between Claude and agy (add `.ai/` to `.gitignore` or commit as you prefer).
+
+## Logs
+`~/.local/state/ai-workflow/usage.jsonl` (one line per agy call: role, model, tokens, time), full responses in `runs/`.
