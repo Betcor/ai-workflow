@@ -24,7 +24,7 @@ Requires `agy`, `jq`, `git`, `claude`. `install.sh` links `bin/*` and skills, an
 On quota exhaustion each role falls back to the other Google quota bucket (Gemini ↔ Claude-and-GPT).
 Read-only roles run with `--mode plan`; they read files with agy's built-in tools and may run only single plain read-only git commands (no chaining/redirects). Write roles run in agy `auto` mode plus a best-effort denylist (destructive git, rm, sudo, network). agy never commits or pushes.
 
-Claude Code skills: `agy-delegate`, `cross-review`, `security-audit`, `handoff`, `spec`, `run-tasks` (in `claude/skills/`).
+Claude Code skills: `agy-delegate`, `cross-review`, `security-audit`, `handoff`, `spec`, `run-tasks`, `project-setup` (in `claude/skills/`).
 
 ## Spec-driven features
 A lean take on [superpowers](https://github.com/obra/superpowers) brainstorm/plan/execute and [spec-kit](https://github.com/github/spec-kit) artifacts, without their per-session overhead (superpowers injects ~1.3k tokens on every start/clear; spec-kit's command suite is ~18k tokens plus Python/uv):
@@ -45,8 +45,10 @@ Claude Code can't clear context by itself, so the workflow makes clearing cheap 
 `aiwf-init [--shared] [DIR]` sets a project up and never overwrites anything:
 - `AGENTS.md` — single source of rules (from `templates/AGENTS.md`). agy loads the root `AGENTS.md` automatically (module-level ones are not preloaded: tell agents to read them). `CLAUDE.md` is just `@AGENTS.md`.
 - A "Delegated helpers" rule (`templates/delegation.md`) is needed in `AGENTS.md`: otherwise an agy write role follows the project's "commit after work" steps, gets denied and aborts. `aiwf-init` warns if it is missing.
-- `.ai/agy-allow` — extra agy permission rules for the **write roles only** (never loaded for read-only roles), generated from the detected stack (gradle, npm, python, cargo, go, make). Never allow `.*` in arguments.
-- `.git/info/exclude` gets `.ai/` (handoffs, local rules), and also `AGENTS.md`, `CLAUDE.md`, `.claude/` unless `--shared`.
+- `.ai/agy-allow` — extra agy permission rules for the **write roles only** (never loaded for read-only roles), generated from the detected stack (gradle, maven, npm/pnpm/yarn/bun, python/uv, cargo, go, make). Never allow `.*` in arguments.
+- `.git/info/exclude` gets `.ai/` (handoffs, local rules, local context notes), and also `AGENTS.md`, `CLAUDE.md`, `.claude/` unless `--shared`.
+
+`/project-setup` (skill) wraps `aiwf-init`: detects the stack profile (java-gradle, maven, python, node, rust, go), has agy draft the AGENTS.md placeholders from build files/CI, verifies the commands once, and offers opt-in tools. Defaults are deliberately empty: library-doc questions go to `agy-run explore` (web search, no Claude tokens); context7 MCP only per project (`--scope local`) for fast-moving dependencies; Graphify only as an on-demand CLI for large repos (its hooks/MCP add context every session).
 
 Known limit: agy's terminal sandbox makes `~` read-only, so Gradle (needs `~/.gradle` locks) fails inside agy. Claude runs the build/tests after an agy implementation.
 

@@ -48,7 +48,15 @@ else
     echo "# Matched against the raw shell string: never allow '.*' in arguments."
     [[ -x .agents/scripts/gradle.sh ]] && echo "command(regex:^\\.agents/scripts/gradle\\.sh( $S)?\$)"
     [[ -x gradlew ]]        && echo "command(regex:^\\./gradlew( $S)?\$)"
-    [[ -f package.json ]]   && echo "command(regex:^npm (test|run [A-Za-z0-9:_-]+)( $S)?\$)"
+    [[ -x mvnw ]]           && echo "command(regex:^\\./mvnw( $S)?\$)"
+    [[ -f pom.xml && ! -x mvnw ]] && echo "command(regex:^mvn( $S)?\$)"
+    if [[ -f package.json ]]; then
+      PM=npm
+      [[ -f pnpm-lock.yaml ]] && PM=pnpm; [[ -f yarn.lock ]] && PM=yarn
+      [[ -f bun.lockb || -f bun.lock ]] && PM=bun
+      echo "command(regex:^(CI=true )?$PM (test|run [A-Za-z0-9:_-]+)( $S)?\$)"
+    fi
+    [[ -f uv.lock ]]        && echo "command(regex:^uv run (--no-sync )?(pytest|ruff)( $S)?\$)"
     [[ -f pyproject.toml || -f setup.py ]] && {
       echo "command(regex:^(python3? -m )?pytest( $S)?\$)"
       echo "command(regex:^ruff (check|format)( $S)?\$)"; }
