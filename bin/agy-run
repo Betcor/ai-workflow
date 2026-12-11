@@ -121,7 +121,7 @@ else
 Do exactly what the task says; do not touch unrelated files; follow existing code style.
 In your reply cite plain relative paths, no markdown links.
 Do NOT commit, push, switch branches or delete files unless the task says so. Do not ask for approval.
-Run the project's tests/build if allowed. End your reply with:
+Run the project's tests/build if allowed, unless the task says not to. End your reply with:
 FILES CHANGED: <list>
 CHECKS RUN: <commands and results>
 OPEN ISSUES: <anything unfinished or doubtful, or 'none'>
@@ -170,11 +170,13 @@ if [[ $STATUS != SUCCESS ]]; then
   echo "agy-run: FAILED (status=$STATUS, rc=$RC, model=$M)" >&2
   field '.error // empty' >&2
   tail -5 "$BASE"*.err >&2 2>/dev/null
+  echo "agy-run: logs: $BASE*.err" >&2
   exit 1
 fi
 if [[ -z ${RESP//[[:space:]]/} ]]; then
   echo "agy-run: empty response (likely a denied tool). stderr:" >&2
   tail -5 "$BASE.err" >&2
+  echo "agy-run: log: $BASE.err" >&2
   exit 1
 fi
 

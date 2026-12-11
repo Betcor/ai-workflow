@@ -24,7 +24,13 @@ Requires `agy`, `jq`, `git`, `claude`. `install.sh` links `bin/*` and skills, an
 On quota exhaustion each role falls back to the other Google quota bucket (Gemini ↔ Claude-and-GPT).
 Read-only roles run with `--mode plan`; they read files with agy's built-in tools and may run only single plain read-only git commands (no chaining/redirects). Write roles run in agy `auto` mode plus a best-effort denylist (destructive git, rm, sudo, network). agy never commits or pushes.
 
-Claude Code skills: `agy-delegate`, `cross-review`, `security-audit`, `handoff` (in `claude/skills/`).
+Claude Code skills: `agy-delegate`, `cross-review`, `security-audit`, `handoff`, `spec`, `run-tasks` (in `claude/skills/`).
+
+## Spec-driven features
+A lean take on [superpowers](https://github.com/obra/superpowers) brainstorm/plan/execute and [spec-kit](https://github.com/github/spec-kit) artifacts, without their per-session overhead (superpowers injects ~1.3k tokens on every start/clear; spec-kit's command suite is ~18k tokens plus Python/uv):
+- **`spec`** — Claude clarifies (batched questions, agy `explore` for code research), writes `.ai/specs/NNN-slug/{spec,plan,tasks}.md`, gets an agy `cross-review`, asks for approval. Each task carries Files / Refs / Do / Done-when and is tagged `[agy]` (mechanical) or `[claude]` (judgment).
+- **`run-tasks`** — `[agy]` tasks go to `agy-run implement`, Claude verifies each one (diff + check it runs itself), stages it (`git add`) so the next task's diff is isolated, keeps plan/tasks in sync on deviations, then runs the full check and an agy review of `git diff --cached`. State is in `tasks.md` checkboxes, so `/handoff` + `/clear` works between tasks.
+- Verification discipline (done only on a green check) lives in the project's `AGENTS.md` §5, so it costs nothing extra.
 
 ## Context hygiene (cheap /clear)
 Claude Code can't clear context by itself, so the workflow makes clearing cheap and well-timed:
