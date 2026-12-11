@@ -73,3 +73,6 @@ Known limit: agy's terminal sandbox makes `~` read-only, so Gradle (needs `~/.gr
 
 ## Logs
 `~/.local/state/ai-workflow/usage.jsonl` (one line per agy call: role, model, tokens, time), full responses in `runs/`.
+
+## License
+[MIT](LICENSE)
