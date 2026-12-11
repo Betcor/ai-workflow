@@ -7,7 +7,7 @@ Personal AI development workflow: **Claude Code** (main model, decisions) + **An
 git clone <this repo> ~/ai-workflow && ~/ai-workflow/install.sh
 agy login            # once per machine
 ```
-Requires `agy`, `jq`, `git`, `claude`.
+Requires `agy`, `jq`, `git`, `claude`. `install.sh` links `bin/*` and skills, and merges the status line + hooks into `~/.claude/settings.json` (backup made each run).
 
 ## Division of labor
 | Role (`agy-run <role>`) | Model | Writes? | Used for |
@@ -24,7 +24,16 @@ Requires `agy`, `jq`, `git`, `claude`.
 On quota exhaustion each role falls back to the other Google quota bucket (Gemini ↔ Claude-and-GPT).
 Read-only roles run with `--mode plan`; they read files with agy's built-in tools and may run only single plain read-only git commands (no chaining/redirects). Write roles run in agy `auto` mode plus a best-effort denylist (destructive git, rm, sudo, network). agy never commits or pushes.
 
-Claude Code skills: `agy-delegate`, `cross-review`, `security-audit` (in `claude/skills/`).
+Claude Code skills: `agy-delegate`, `cross-review`, `security-audit`, `handoff` (in `claude/skills/`).
+
+## Context hygiene (cheap /clear)
+Claude Code can't clear context by itself, so the workflow makes clearing cheap and well-timed:
+- **Status line** (`claude/statusline.sh`): model·effort, context size (green <80k, yellow <150k, red), Pro 5h/7d limit use, `cache cold` when the prompt cache expired.
+- **ctx-guard** (UserPromptSubmit hook): warns once per level at 100k / 180k context, and when the cache is cold with ≥50k context (the next reply re-reads everything at full price). Claude also suggests clearing if the new prompt is an unrelated task. Tune with `AIWF_CTX_WARN`, `AIWF_CTX_HIGH`, `AIWF_COLD_MIN`.
+- **`/handoff` → `/clear`**: the skill writes `.ai/handoff.md`; the SessionStart hook (startup|clear) injects it into the new session once and archives it to `.ai/handoff.prev.md`.
+
+## Stats
+`aiwf-stats [days]` — Claude sessions (API-equivalent cost, max context, latest Pro limits) next to agy calls/tokens per day and agy quota.
 
 ## Per project
 - `.ai/agy-allow` — extra agy permission rules for the **write roles only** (never loaded for read-only roles), one per line, e.g. `command(regex:^./gradlew (test|check|build)( [^;&|<>$]*)?$)`

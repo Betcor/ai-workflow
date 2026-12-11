@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# aiwf-stats [DAYS=7] — Claude vs agy usage per day, from the workflow's own logs.
+# Claude: per-session API-equivalent cost snapshots (from the status line) + latest Pro limits.
+# agy: calls and tokens per model (from agy-run).
+set -uo pipefail
+DAYS=${1:-7}
+[[ $DAYS =~ ^[0-9]+$ ]] || { echo "usage: aiwf-stats [days]" >&2; exit 2; }
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/ai-workflow
+since=$(( $(date +%s) - DAYS*86400 ))
+
+echo "== Claude Code (last $DAYS days; cost = API-equivalent, a proxy for Pro limit use)"
+if compgen -G "$STATE/sessions/*.json" >/dev/null; then
+  jq -rs --argjson since "$since" '
+    map(select(.ts >= $since))
+    | group_by(.ts | strftime("%Y-%m-%d"))
+    | map("\(.[0].ts|strftime("%Y-%m-%d"))  sessions=\(length)  cost=$\(map(.cost)|add*100|round/100)  max_ctx=\(map(.tok)|max/1000|floor)k")
+    | .[]' "$STATE"/sessions/*.json
+  jq -rs 'max_by(.ts) | "latest limits: 5h=\(.h5)%  7d=\(.d7)%"' "$STATE"/sessions/*.json
+else echo "(no data yet: appears after the next Claude Code session)"; fi
+
+echo; echo "== agy (Google quota)"
+if [[ -f $STATE/usage.jsonl ]]; then
+  jq -rs --argjson since "$since" '
+    map(. + {t: (.ts | strptime("%Y%m%d-%H%M%S") | mktime)}) | map(select(.t >= $since))
+    | group_by(.ts[0:8])
+    | map("\(.[0].ts[0:4])-\(.[0].ts[4:6])-\(.[0].ts[6:8])  calls=\(length)  tokens=\(map(.tokens)|add/1000|floor)k  failed=\(map(select(.status!="SUCCESS"))|length)  " +
+          (group_by(.role) | map("\(.[0].role):\(length)") | join(" ")))
+    | .[]' "$STATE/usage.jsonl"
+else echo "(no agy calls yet)"; fi
+command -v agy >/dev/null && { echo; agy usage 2>/dev/null | awk -F'\t' '{printf "agy quota  %-22s %-26s %s\n",$1,$2,$3}'; }
