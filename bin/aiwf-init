@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# aiwf-init — set up a project for the Claude Code + agy workflow. Never overwrites.
+#
+# Usage: aiwf-init [--shared] [DIR]          (default DIR: git root of cwd)
+#   Creates if missing: AGENTS.md (template), CLAUDE.md (@AGENTS.md),
+#   .ai/agy-allow (build/test rules for agy write roles, detected from the stack).
+#   Adds to .git/info/exclude (local only, never touches .gitignore):
+#     .ai/ always; AGENTS.md, CLAUDE.md, .claude/ too unless --shared.
+#   An existing AGENTS.md without a "Delegated helpers" rule gets a warning
+#   with the snippet to add (templates/delegation.md).
+set -euo pipefail
+TPL=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")/../templates" && pwd -P)
+SHARED=0
+[[ ${1:-} == --shared ]] && { SHARED=1; shift; }
+[[ ${1:-} == -* ]] && { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+DIR=${1:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}
+cd "$DIR"
+NAME=$(basename "$PWD")
+
+made() { echo "created $1"; }
+skip() { echo "exists  $1"; }
+
+if [[ -e AGENTS.md ]]; then
+  skip AGENTS.md
+  grep -qiE 'delegated helper|делегован' AGENTS.md \
+    || echo "WARN    AGENTS.md has no delegated-helper rule; add (translated if needed): $TPL/delegation.md"
+else
+  awk -v name="$NAME" -v del="$TPL/delegation.md" '
+    /^\{\{DELEGATION\}\}$/ { while ((getline l < del) > 0) print l; next }
+    { gsub(/\{\{PROJECT\}\}/, name); print }' "$TPL/AGENTS.md" > AGENTS.md
+  made "AGENTS.md (fill in the {{...}} placeholders)"
+fi
+
+if [[ -e CLAUDE.md ]]; then
+  skip CLAUDE.md
+  grep -q '^@AGENTS.md' CLAUDE.md || echo "WARN    CLAUDE.md does not import @AGENTS.md"
+else
+  cp "$TPL/CLAUDE.md" CLAUDE.md; made CLAUDE.md
+fi
+
+mkdir -p .ai
+if [[ -e .ai/agy-allow ]]; then
+  skip .ai/agy-allow
+else
+  S='[^;&|<>$`\\\n(){}]*'   # safe args: no chaining, redirects, substitution
+  {
+    echo "# agy permission rules for WRITE roles only (implement, implement-g); one per line."
+    echo "# Matched against the raw shell string: never allow '.*' in arguments."
+    [[ -x .agents/scripts/gradle.sh ]] && echo "command(regex:^\\.agents/scripts/gradle\\.sh( $S)?\$)"
+    [[ -x gradlew ]]        && echo "command(regex:^\\./gradlew( $S)?\$)"
+    [[ -f package.json ]]   && echo "command(regex:^npm (test|run [A-Za-z0-9:_-]+)( $S)?\$)"
+    [[ -f pyproject.toml || -f setup.py ]] && {
+      echo "command(regex:^(python3? -m )?pytest( $S)?\$)"
+      echo "command(regex:^ruff (check|format)( $S)?\$)"; }
+    [[ -f Cargo.toml ]]     && echo "command(regex:^cargo (build|test|check|clippy|fmt)( $S)?\$)"
+    [[ -f go.mod ]]         && echo "command(regex:^go (build|test|vet)( $S)?\$)"
+    [[ -f Makefile ]]       && echo "command(regex:^make (test|check|build|lint)\$)"
+    true
+  } > .ai/agy-allow
+  made ".ai/agy-allow ($(grep -vc '^#' .ai/agy-allow) rules)"
+fi
+
+if EX=$(git rev-parse --git-path info/exclude 2>/dev/null); then
+  pats=(.ai/)
+  (( SHARED )) || pats+=(AGENTS.md CLAUDE.md .claude/)
+  for p in "${pats[@]}"; do
+    if git check-ignore -q --no-index "$p" 2>/dev/null; then continue; fi
+    mkdir -p "$(dirname "$EX")"; echo "$p" >> "$EX"; echo "exclude $p"
+  done
+else
+  echo "NOTE    not a git repo: nothing excluded"
+fi

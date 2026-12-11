@@ -36,8 +36,13 @@ Claude Code can't clear context by itself, so the workflow makes clearing cheap 
 `aiwf-stats [days]` — Claude sessions (API-equivalent cost, max context, latest Pro limits) next to agy calls/tokens per day and agy quota.
 
 ## Per project
-- `.ai/agy-allow` — extra agy permission rules for the **write roles only** (never loaded for read-only roles), one per line, e.g. `command(regex:^./gradlew (test|check|build)( [^;&|<>$]*)?$)`
-- `.ai/tasks/`, `.ai/plans/`, `.ai/reports/` — handoff files between Claude and agy (add `.ai/` to `.gitignore` or commit as you prefer).
+`aiwf-init [--shared] [DIR]` sets a project up and never overwrites anything:
+- `AGENTS.md` — single source of rules (from `templates/AGENTS.md`). agy loads the root `AGENTS.md` automatically (module-level ones are not preloaded: tell agents to read them). `CLAUDE.md` is just `@AGENTS.md`.
+- A "Delegated helpers" rule (`templates/delegation.md`) is needed in `AGENTS.md`: otherwise an agy write role follows the project's "commit after work" steps, gets denied and aborts. `aiwf-init` warns if it is missing.
+- `.ai/agy-allow` — extra agy permission rules for the **write roles only** (never loaded for read-only roles), generated from the detected stack (gradle, npm, python, cargo, go, make). Never allow `.*` in arguments.
+- `.git/info/exclude` gets `.ai/` (handoffs, local rules), and also `AGENTS.md`, `CLAUDE.md`, `.claude/` unless `--shared`.
+
+Known limit: agy's terminal sandbox makes `~` read-only, so Gradle (needs `~/.gradle` locks) fails inside agy. Claude runs the build/tests after an agy implementation.
 
 ## Logs
 `~/.local/state/ai-workflow/usage.jsonl` (one line per agy call: role, model, tokens, time), full responses in `runs/`.
