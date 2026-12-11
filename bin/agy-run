@@ -8,11 +8,12 @@
 #   explore        gemini-4-hydrogen-medium   codebase/doc research, summaries
 #   explore-deep   gemini-4-neon-medium       hard research questions
 #   review         gemini-4-neon-medium       review a diff
-#   cross-review   gemini-4-neon-high         second opinion on plan/spec/design
+#   cross-review   gemini-4-neon-medium       second opinion on plan/spec/design
 #   security       gemini-4-neon-high         security review of a diff
 #   security-full  gemini-4-neon-xhigh        full-repo security audit
-#   implement      claude-sonnet-5-5-medium   WRITES: implement a written task brief
-#   implement-g    gemini-4-hydrogen-high     WRITES: same, on Gemini quota
+#   implement      gemini-4-hydrogen-medium   WRITES: implement a written task brief (default)
+#   implement-c    claude-sonnet-5-5-medium   WRITES: same, for hard/subtle tasks (Claude quota)
+#   implement-g    alias of implement (kept for old briefs)
 #
 # Options:
 #   -C, --dir DIR        run in DIR (default: cwd)
@@ -20,7 +21,11 @@
 #   --allow RULE         extra permission rule, repeatable, e.g. 'command(regex:^./gradlew test.*)'
 #   --max-chars N        cap printed response (default 6000; full text always saved)
 #   --timeout DUR        print timeout (default 15m)
-#   --no-fallback        don't retry on another quota bucket when quota is exhausted
+#   --no-fallback        no quota-based model switching (before or after the run)
+#
+# Quota routing: if the primary model's bucket has < AGY_MIN_QUOTA% (default 25)
+# left on its 5-hour or weekly limit and the fallback's bucket has more, the
+# fallback model is used up front. After a quota error it retries on the fallback.
 #
 # Project-level extra allow rules: one rule per line in <project>/.ai/agy-allow
 # Full responses + usage log: ${XDG_STATE_HOME:-~/.local/state}/ai-workflow/
@@ -87,14 +92,15 @@ case $ROLE in
                  HINT="Investigate thoroughly; keep the answer under ~700 words.";;
   review)        M=gemini-4-neon-medium;     FB=claude-sonnet-5-5-medium; MODE=plan; KIND=ro
                  HINT="Code review. List findings ordered by severity: [severity] path:line — problem — suggested fix. Only real issues (bugs, regressions, missing edge cases, broken contracts); skip style nits. If nothing significant, say 'No significant issues'.";;
-  cross-review)  M=gemini-4-neon-high;       FB=claude-opus-5-5-medium;   MODE=plan; KIND=ro
+  cross-review)  M=gemini-4-neon-medium;     FB=claude-sonnet-5-5-medium;   MODE=plan; KIND=ro
                  HINT="Give an independent critical second opinion. Find flaws, missing requirements, risky assumptions, simpler alternatives. Order by impact. Max ~10 points.";;
   security)      M=gemini-4-neon-high;       FB=claude-opus-5-5-medium;   MODE=plan; KIND=ro
                  HINT="Security review. Report: [CRITICAL|HIGH|MEDIUM|LOW] path:line — vulnerability — exploit scenario — fix. Cover injection, authz/authn, secrets in code, unsafe deserialization, path traversal, dependency risks, unsafe file/process handling. No speculative noise; if clean, say so.";;
   security-full) M=gemini-4-neon-xhigh;      FB=claude-opus-5-5-high;     MODE=plan; KIND=ro
                  HINT="Full security audit of this repository (code, build files, dependencies, CI config). Report: [CRITICAL|HIGH|MEDIUM|LOW] path:line — vulnerability — exploit scenario — fix, then a 3-line overall assessment.";;
-  implement)     M=claude-sonnet-5-5-medium; FB=gemini-4-hydrogen-high;   MODE=auto; KIND=rw;;
-  implement-g)   M=gemini-4-hydrogen-high;   FB=claude-sonnet-5-5-medium; MODE=auto; KIND=rw;;
+  implement|implement-g)
+                 M=gemini-4-hydrogen-medium; FB=claude-sonnet-5-5-medium; MODE=auto; KIND=rw;;
+  implement-c)   M=claude-sonnet-5-5-medium; FB=gemini-4-hydrogen-medium; MODE=auto; KIND=rw;;
   *) die "unknown role: $ROLE";;
 esac
 [[ -n $MODEL ]] && M=$MODEL
@@ -142,6 +148,22 @@ run() {  # $1 = model, $2 = stderr file
       --output-format json --print-timeout "$TIMEOUT" 2>"$2"
 }
 field() { jq -er "$1" <<<"$OUT" 2>/dev/null | head -c 100000; }
+
+# Proactive quota routing: before the run, compare the remaining quota (min of the
+# 5-hour and weekly limits) of the primary model's bucket and the fallback's
+# bucket. Switch when the primary is below AGY_MIN_QUOTA percent and the fallback
+# has more headroom. Skipped with --model or --no-fallback, or if `agy usage` fails.
+bucket() { [[ $1 == gemini-* ]] && echo "Gemini Models" || echo "Claude and GPT models"; }
+headroom() {  # $1 = bucket name; prints min remaining %, or nothing
+  awk -F'\t' -v g="$1" '$1==g { v=$3+0; if (m=="" || v<m) m=v } END { if (m!="") print m }' <<<"$USAGE"
+}
+if [[ -z $MODEL && $FALLBACK == 1 && $FB != "$M" ]] && USAGE=$(timeout 20 agy usage 2>/dev/null); then
+  HM=$(headroom "$(bucket "$M")"); HF=$(headroom "$(bucket "$FB")")
+  if [[ -n $HM && -n $HF ]] && (( HM < ${AGY_MIN_QUOTA:-25} && HF > HM )); then
+    echo "agy-run: $(bucket "$M") quota at ${HM}% (< ${AGY_MIN_QUOTA:-25}%), using $FB (${HF}%)" >&2
+    T=$M; M=$FB; FB=$T
+  fi
+fi
 
 OUT=$(run "$M" "$BASE.err"); RC=$?
 jq -e 'type=="object"' <<<"$OUT" >/dev/null 2>&1 || OUT='{"status":"ERROR","error":"agy produced no valid JSON"}'

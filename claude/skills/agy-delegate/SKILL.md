@@ -28,7 +28,7 @@ Ask a specific question and say what shape of answer you need. Trust but verify:
    ```bash
    agy-run implement "Implement the task in .ai/tasks/<slug>.md" --allow 'command(regex:^./gradlew test( [^;&|<>$]*)?$)'
    ```
-   `implement` uses Claude Sonnet on the Google quota; `implement-g` uses Gemini if that quota is exhausted.
+   `implement` uses Gemini Hydrogen (Medium); use `implement-c` (Claude Sonnet, scarcer quota) only for subtle tasks or after `implement` failed once. Keep briefs narrow: name exact files and say what not to read, since agy's tokens grow with the context it pulls in.
 4. Review: `git diff --stat`, then read the diff of the files that matter. Run the checks yourself if agy reported problems. Fix small issues yourself; for larger ones send a follow-up brief.
 5. Never let agy commit or push; commits stay with the user's normal flow.
 

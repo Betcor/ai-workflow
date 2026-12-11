@@ -15,13 +15,13 @@ Requires `agy`, `jq`, `git`, `claude`. `install.sh` links `bin/*` and skills, an
 | `explore` | gemini-4-hydrogen-medium | no | codebase/library research |
 | `explore-deep` | gemini-4-neon-medium | no | hard research |
 | `review` | gemini-4-neon-medium | no | diff review |
-| `cross-review` | gemini-4-neon-high | no | second opinion on plans/specs/design |
+| `cross-review` | gemini-4-neon-medium | no | second opinion on plans/specs/design |
 | `security` | gemini-4-neon-high | no | security review of a diff |
 | `security-full` | gemini-4-neon-xhigh | no | full-repo audit |
-| `implement` | claude-sonnet-5-5-medium | yes | mechanical implementation from a brief |
-| `implement-g` | gemini-4-hydrogen-high | yes | same, Gemini quota |
+| `implement` | gemini-4-hydrogen-medium | yes | mechanical implementation from a brief (default; `implement-g` is an alias) |
+| `implement-c` | claude-sonnet-5-5-medium | yes | same, for hard/subtle tasks; uses the scarcer Claude-and-GPT quota |
 
-On quota exhaustion each role falls back to the other Google quota bucket (Gemini ↔ Claude-and-GPT).
+Quota routing: before each run agy-run checks `agy usage`; if the role's bucket has under `AGY_MIN_QUOTA`% (default 25) left on its 5-hour or weekly limit and the other bucket (Gemini ↔ Claude-and-GPT) has more, it uses the fallback model up front. A quota error mid-run still retries on the other bucket. `--model` or `--no-fallback` disable this.
 Read-only roles run with `--mode plan`; they read files with agy's built-in tools and may run only single plain read-only git commands (no chaining/redirects). Write roles run in agy `auto` mode plus a best-effort denylist (destructive git, rm, sudo, network). agy never commits or pushes.
 
 Claude Code skills: `agy-delegate`, `cross-review`, `security-audit`, `handoff`, `spec`, `run-tasks`, `project-setup` (in `claude/skills/`).
